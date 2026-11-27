@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <title>Пипетка</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor: crosshair; }
+    canvas.shot { position: fixed; inset: 0; width: 100%; height: 100%; }
+    .loupe {
+      position: fixed;
+      width: 132px;
+      height: 132px;
+      border-radius: 50%;
+      overflow: hidden;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 0 0 3px #fff, 0 0 0 4px rgba(0, 0, 0, 0.35);
+      pointer-events: none;
+      display: none;
+    }
+    .loupe canvas { width: 132px; height: 132px; image-rendering: pixelated; }
+    .loupe i {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 14px;
+      height: 14px;
+      border: 1px solid #fff;
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.65);
+      transform: translate(-50%, -50%);
+    }
+    .tag {
+      position: fixed;
+      min-width: 92px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 8px;
+      background: #000;
+      color: #fff;
+      font: 650 13px/28px Consolas, "Cascadia Mono", monospace;
+      letter-spacing: 0.04em;
+      text-align: center;
+      pointer-events: none;
+      display: none;
+      box-shadow: 0 8px 18px rgba(0, 0, 0, 0.35);
+    }
+    .hint {
+      position: fixed;
+      left: 50%;
+      bottom: 28px;
+      transform: translateX(-50%);
+      height: 32px;
+      padding: 0 14px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.72);
+      color: #fff;
+      font: 500 13px/32px "Segoe UI", sans-serif;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas class="shot" id="shot"></canvas>
+  <div class="loupe" id="loupe"><canvas id="zoom" width="132" height="132"></canvas><i></i></div>
+  <div class="tag" id="tag">#000000</div>
+  <div class="hint">Клик — взять цвет · Esc — отмена</div>
+  <script>
+    const shot = document.getElementById('shot')
+    const loupe = document.getElementById('loupe')
+    const tag = document.getElementById('tag')
+    const zoom = document.getElementById('zoom')
+    const ctx = shot.getContext('2d', { willReadFrequently: true })
+    const zctx = zoom.getContext('2d')
+    let hex = '#000000'
+    let ready = false
+
+    function rgb(r, g, b) {
+      return '#' + [r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('').toUpperCase()
+    }
+
+    function point(event) {
+      const rect = shot.getBoundingClientRect()
+      const x = Math.max(0, Math.min(shot.width - 1, Math.floor((event.clientX - rect.left) * (shot.width / rect.width))))
+      const y = Math.max(0, Math.min(shot.height - 1, Math.floor((event.clientY - rect.top) * (shot.height / rect.height))))
+      return { x, y }
+    }
+
+    function follow(event) {
+      if (!ready) return
+      const { x, y } = point(event)
+      const pixel = ctx.getImageData(x, y, 1, 1).data
+      hex = rgb(pixel[0], pixel[1], pixel[2])
+      const src = 11
+      zctx.imageSmoothingEnabled = false
+      zctx.drawImage(shot, x - (src / 2), y - (src / 2), src, src, 0, 0, zoom.width, zoom.height)
+      const left = Math.min(window.innerWidth - 148, event.clientX + 28)
+      const top = Math.max(16, event.clientY - 156)
+      loupe.style.display = 'block'
+      tag.style.display = 'block'
+      loupe.style.left = left + 'px'
+      loupe.style.top = top + 'px'
+      tag.style.left = left + 'px'
+      tag.style.top = (top + 140) + 'px'
+      tag.textContent = hex
+    }
+
+    window.addEventListener('mousemove', follow)
+    window.addEventListener('contextmenu', (event) => {
+      event.preventDefault()
+      window.picker.cancel()
+    })
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') window.picker.cancel()
+      if (event.key === 'Enter' && ready) window.picker.choose(hex)
+    })
+    shot.addEventListener('click', (event) => {
+      if (!ready || event.button !== 0) return
+      follow(event)
+      window.picker.choose(hex)
+    })
+
+    window.picker.shot().then((payload) => {
+      if (!payload || !payload.png) {
+        window.picker.cancel()
+        return
+      }
+      const image = new Image()
+      image.onload = () => {
+        shot.width = image.naturalWidth
+        shot.height = image.naturalHeight
+        ctx.drawImage(image, 0, 0)
+        ready = true
+        window.picker.painted()
+      }
+      image.onerror = () => window.picker.cancel()
+      image.src = 'data:image/png;base64,' + payload.png
+    }).catch(() => window.picker.cancel())
+  </script>
+</body>
+</html>

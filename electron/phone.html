@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0c0c0e" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <title>Island</title>
+    <link rel="manifest" href="" id="manifest" />
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; min-height: 100%; background: #0c0c0e; color: white; }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        padding: calc(28px + env(safe-area-inset-top)) 20px calc(28px + env(safe-area-inset-bottom));
+      }
+      .mark {
+        width: 36px; height: 36px; border-radius: 12px;
+        background: linear-gradient(180deg, #5aa2ff, #2f6fe4);
+        display: grid; place-items: center; margin-bottom: 18px;
+      }
+      .mark i { width: 18px; height: 7px; border-radius: 99px; background: white; display: block; }
+      h1 { font-size: 28px; line-height: 1.1; margin: 0 0 8px; letter-spacing: -0.03em; }
+      p { margin: 0; color: rgba(255,255,255,.68); font-size: 16px; line-height: 1.45; }
+      .status { margin: 18px 0; font-size: 13px; color: rgba(255,255,255,.5); display: flex; gap: 8px; align-items: center; }
+      .dot { width: 8px; height: 8px; border-radius: 99px; background: #f0b429; }
+      .dot.on { background: #3dde8a; }
+      .pad {
+        margin-top: 8px; width: 100%; min-height: 180px; border: 0; resize: none; border-radius: 24px;
+        background: #17171a; color: white; padding: 20px; font: inherit; font-size: 17px; line-height: 1.4;
+      }
+      .pad::placeholder { color: rgba(255,255,255,.38); }
+      button.send {
+        margin-top: 12px; width: 100%; height: 54px; border: 0; border-radius: 18px;
+        background: white; color: #111; font: inherit; font-size: 16px; font-weight: 650;
+      }
+      .last { margin-top: 18px; color: rgba(255,255,255,.78); font-size: 14px; word-break: break-word; }
+      .hint { margin-top: 22px; color: rgba(255,255,255,.4); font-size: 13px; line-height: 1.45; }
+    </style>
+  </head>
+  <body>
+    <div class="mark"><i></i></div>
+    <h1>Вставьте сюда</h1>
+    <p>Скопируйте что угодно в другом приложении, вернитесь на эту страницу и вставьте. Клип сразу появится на компьютере.</p>
+    <div class="status"><span class="dot" id="dot"></span><span id="status">Подключаюсь…</span></div>
+    <textarea id="pad" class="pad" placeholder="Нажмите и вставьте"></textarea>
+    <button class="send" id="send" type="button">Взять из буфера</button>
+    <div class="last" id="last"></div>
+    <p class="hint">Страницу можно добавить на экран «Домой». Телефон и компьютер должны быть в одной сети. iPhone и Android не отдают буфер сайту в фоне — поэтому вставка происходит здесь.</p>
+    <script>
+      const params = new URLSearchParams(location.search)
+      const token = params.get('t') || ''
+      document.getElementById('manifest').href = '/manifest.json?t=' + encodeURIComponent(token)
+      const dot = document.getElementById('dot')
+      const status = document.getElementById('status')
+      const pad = document.getElementById('pad')
+      const last = document.getElementById('last')
+      const device = /iPhone/.test(navigator.userAgent) ? 'iPhone'
+        : /iPad/.test(navigator.userAgent) ? 'iPad'
+        : /Android/.test(navigator.userAgent) ? 'Android'
+        : 'Телефон'
+      let socket = null
+      let lastSent = ''
+
+      function setOn(on) {
+        dot.classList.toggle('on', on)
+        status.textContent = on ? 'Компьютер на связи' : 'Нет связи с компьютером'
+      }
+
+      function show(text) {
+        last.textContent = text ? 'На компьютере: ' + text.slice(0, 180) : ''
+      }
+
+      function connect() {
+        if (!token) { status.textContent = 'Ссылка без ключа. Откройте QR на компьютере ещё раз.'; return }
+        const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?t=' + encodeURIComponent(token))
+        socket = ws
+        ws.onopen = () => setOn(true)
+        ws.onclose = () => { setOn(false); setTimeout(connect, 1500) }
+        ws.onerror = () => ws.close()
+        ws.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data)
+            if (data.ok) show(data.preview || 'отправлено')
+          } catch (e) {}
+        }
+      }
+
+      function send(payload) {
+        if (!socket || socket.readyState !== 1) { status.textContent = 'Нет связи — откройте страницу заново'; return }
+        socket.send(JSON.stringify(Object.assign({ device: device }, payload)))
+      }
+
+      function sendText(text) {
+        const value = (text || '').trim()
+        if (!value || value === lastSent) return
+        lastSent = value
+        send({ kind: 'text', text: value })
+        pad.value = ''
+      }
+
+      async function pull(focusOnFail) {
+        if (!navigator.clipboard || !navigator.clipboard.readText) {
+          if (focusOnFail) pad.focus()
+          return
+        }
+        try {
+          const text = await navigator.clipboard.readText()
+          if (text) sendText(text)
+          else if (focusOnFail) pad.focus()
+        } catch (e) {
+          if (focusOnFail) pad.focus()
+        }
+      }
+
+      pad.addEventListener('paste', (event) => {
+        const data = event.clipboardData
+        if (!data) return
+        const items = data.items || []
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].type.indexOf('image/') === 0) {
+            const file = items[i].getAsFile()
+            if (!file) continue
+            const reader = new FileReader()
+            reader.onload = () => send({ kind: 'image', dataUrl: String(reader.result || '') })
+            reader.readAsDataURL(file)
+            event.preventDefault()
+            pad.value = ''
+            return
+          }
+        }
+        const text = data.getData('text/plain')
+        if (text) { event.preventDefault(); sendText(text) }
+      })
+
+      document.getElementById('send').addEventListener('click', function () { pull(true) })
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) pull(false) })
+      connect()
+    </script>
+  </body>
+</html>
